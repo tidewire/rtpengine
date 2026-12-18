@@ -1,6 +1,6 @@
 FROM alpine:latest AS build
 
-ARG RTPENGINE_VERSION=mr26.2.1.3
+ARG RTPENGINE_VERSION=mr26.3.1.8
 RUN apk add --no-cache bash git make gcc musl-dev linux-headers pkgconf gperf perl pandoc-cli \
         glib-dev json-glib-dev libevent-dev openssl-dev pcre2-dev zlib-dev curl-dev \
         libpcap-dev hiredis-dev libwebsockets-dev xmlrpc-c-dev libjwt-dev ncurses-dev liburing-dev \
