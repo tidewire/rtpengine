@@ -13,7 +13,9 @@ RUN RTPENGINE_VERSION=$RTPENGINE_VERSION make -C /tmp/rtpengine/daemon -j$(nproc
     scanelf --needed --nobanner --format '%n#p' /out/usr/bin/rtpengine | tr ',' '\n' | sed 's/^/so:/' | sort -u > /out/runtime-deps
 
 FROM alpine:latest
-LABEL maintainer="mailsvb <mailsvb@gmail.com>"
+LABEL org.opencontainers.image.source="https://github.com/tidewire/rtpengine" \
+      org.opencontainers.image.description="rtpengine media relay (sipwise), built from source" \
+      org.opencontainers.image.licenses="MIT"
 
 COPY --from=build /out/ /
 RUN apk add --no-cache $(cat /runtime-deps) && \
