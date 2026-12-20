@@ -1,0 +1,12 @@
+#!/bin/sh
+# Docker HEALTHCHECK: ng "ping" to the control socket of rtpengine, healthy
+# when it answers "pong". Address: RTPENGINE_NG (default 127.0.0.1:22222,
+# the --listen-ng of docker-compose.yml).
+NG="${RTPENGINE_NG:-127.0.0.1:22222}"
+cookie="hc$$"
+reply=$(printf '%s d7:command4:pinge' "$cookie" | nc -u -w 1 "${NG%:*}" "${NG##*:}" 2>&1)
+case "$reply" in
+    "$cookie "*pong*) echo "pong from $NG"; exit 0 ;;
+esac
+echo "no pong from $NG: ${reply:-no reply}"
+exit 1

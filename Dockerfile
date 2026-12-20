@@ -18,6 +18,7 @@ LABEL org.opencontainers.image.source="https://github.com/tidewire/rtpengine" \
       org.opencontainers.image.licenses="MIT"
 
 COPY --from=build /out/ /
+COPY healthcheck /usr/local/bin/healthcheck
 RUN apk add --no-cache $(cat /runtime-deps) && \
     rm /runtime-deps && \
     addgroup -S rtpengine && adduser -S -D -H -G rtpengine rtpengine && \
@@ -25,4 +26,8 @@ RUN apk add --no-cache $(cat /runtime-deps) && \
 
 USER rtpengine
 # userspace forwarding only (no kernel module), interfaces are set in docker-compose.yml
-CMD ["rtpengine", "--foreground", "--log-stderr", "--table=-1", "--listen-ng=127.0.0.1:22222"]
+# healthy = the ng control socket answers "ping" (RTPENGINE_NG, default 127.0.0.1:22222)
+HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --start-interval=2s --retries=3 \
+    CMD ["/usr/local/bin/healthcheck"]
+# --log-level-control=5: no INFO lines for every ng command (kamailio pings each minute)
+CMD ["rtpengine", "--foreground", "--log-stderr", "--log-level-control=5", "--table=-1", "--listen-ng=127.0.0.1:22222"]

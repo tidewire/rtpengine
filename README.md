@@ -19,6 +19,11 @@ rtpengine --foreground --log-stderr --table=-1 --listen-ng=127.0.0.1:22222 \
 
 Active calls: `docker compose exec kamailio kamcmd rtpengine.show all`
 
+`--log-level-control=5` hides the INFO lines of every ng command (kamailio pings rtpengine every minute); call statistics are still logged.
+
+## Health
+`HEALTHCHECK` runs `/usr/local/bin/healthcheck`: ng `ping` over UDP to `RTPENGINE_NG` (default `127.0.0.1:22222`), healthy when rtpengine answers `pong`. Set `RTPENGINE_NG` when `--listen-ng` differs.
+
 ## Build
 `docker build -t ghcr.io/tidewire/rtpengine .`
 
