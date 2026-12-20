@@ -2,7 +2,9 @@
 
 [![ci](https://github.com/tidewire/rtpengine/actions/workflows/ci.yml/badge.svg)](https://github.com/tidewire/rtpengine/actions/workflows/ci.yml)
 
-[rtpengine](https://github.com/sipwise/rtpengine) (sipwise) built from source on Alpine, the media relay of the [tidewire SIP server](https://github.com/tidewire/sip-server). Userspace forwarding only, no kernel module.
+[rtpengine](https://github.com/sipwise/rtpengine) (sipwise) built from source, the media relay of the [tidewire SIP server](https://github.com/tidewire/sip-server). Userspace forwarding only, no kernel module.
+
+Built on Arch Linux (glibc, OpenSSL 4.1 from the Arch repositories, pinned with the build arg `ARCH_SNAPSHOT`, an [Arch Linux Archive](https://archive.archlinux.org) date). libjwt (`LIBJWT_VERSION`) and a minimal FFmpeg (`FFMPEG_VERSION`: libraries only, built-in codecs plus libopus, no hardware acceleration or network) are built from source; Arch's ffmpeg package would add about 170 libraries. The final image is distroless (`FROM scratch`): rtpengine, its shared libraries and [`tw`](https://github.com/tidewire/tools), no shell. It runs as uid/gid 10061.
 
 Image: `ghcr.io/tidewire/rtpengine` with tags `latest`, `sha-<commit>` and the rtpengine version (e.g. `mr26.3.1.8`).
 
@@ -22,7 +24,7 @@ Active calls: `docker compose exec kamailio kamcmd rtpengine.show all`
 `--log-level-control=5` hides the INFO lines of every ng command (kamailio pings rtpengine every minute); call statistics are still logged.
 
 ## Health
-`HEALTHCHECK` runs `/usr/local/bin/healthcheck`: ng `ping` over UDP to `RTPENGINE_NG` (default `127.0.0.1:22222`), healthy when rtpengine answers `pong`. Set `RTPENGINE_NG` when `--listen-ng` differs.
+`HEALTHCHECK` runs `tw ng-ping`: ng `ping` over UDP to `RTPENGINE_NG` (default `127.0.0.1:22222`), healthy when rtpengine answers `pong`. Set `RTPENGINE_NG` when `--listen-ng` differs.
 
 ## Build
 `docker build -t ghcr.io/tidewire/rtpengine .`

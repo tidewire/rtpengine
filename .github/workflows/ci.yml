@@ -41,6 +41,14 @@ jobs:
       - name: Smoke test
         run: docker run --rm "$IMAGE:ci" rtpengine --version
 
+      - name: Hardening checks
+        run: |
+          user=$(docker inspect -f '{{.Config.User}}' "$IMAGE:ci")
+          echo "user: $user"
+          case "$user" in ""|0|0:*|root*) echo "image runs as root"; exit 1 ;; esac
+          if docker run --rm --entrypoint /bin/sh "$IMAGE:ci" -c true 2>/dev/null; then echo "image has a shell"; exit 1; fi
+          echo "image size: $(docker image inspect -f '{{.Size}}' "$IMAGE:ci" | numfmt --to=iec)" | tee -a "$GITHUB_STEP_SUMMARY"
+
       - name: Image tags
         id: meta
         if: github.event_name != 'pull_request'
