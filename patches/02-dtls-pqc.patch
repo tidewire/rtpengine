@@ -1,0 +1,185 @@
+dtls: control the post-quantum key exchange with DTLS-PQC=off|prefer|require
+
+The flag selects the key exchange groups of new DTLS connections; without it
+OpenSSL decides ("prefer"). "require" also needs DTLS 1.3, DTLS 1.2 could still
+do an RSA key exchange. The log line of a finished handshake shows DTLS version
+and group.
+
+diff --git a/daemon/call.c b/daemon/call.c
+index 4a2c68b..ce96825 100644
+--- a/daemon/call.c
++++ b/daemon/call.c
+@@ -1965,6 +1965,8 @@ skip_sdes:
+ 	if (is_offer) {
+ 		if (MEDIA_ISSET(this, DTLS) && !this->fp_hash_func && flags->dtls_fingerprint.len)
+ 			this->fp_hash_func = dtls_find_hash_func(&flags->dtls_fingerprint);
++		// the DTLS connection may be created before the answer
++		this->dtls_pqc = flags->dtls_pqc;
+ 	}
+ }
+ /**
+@@ -2217,6 +2219,9 @@ static void __dtls_logic(const sdp_ng_flags *flags,
+ {
+ 	uint64_t tmp;
+ 
++	// used when the DTLS connection is created, no effect on an existing one
++	other_media->dtls_pqc = flags->dtls_pqc;
++
+ 	/* active and passive are from our POV */
+ 	tmp = atomic64_get_na(&other_media->media_flags);
+ 	bf_copy(&other_media->media_flags, MEDIA_FLAG_SETUP_PASSIVE,
+diff --git a/daemon/call_flags.c b/daemon/call_flags.c
+index b602ec4..5dc1d1c 100644
+--- a/daemon/call_flags.c
++++ b/daemon/call_flags.c
+@@ -1660,6 +1660,23 @@ const char *call_ng_main_flags(const ng_parser_t *parser, str *key, parser_arg v
+ 		case CSH_LOOKUP("dtls-fingerprint"):
+ 			out->dtls_fingerprint = s;
+ 			break;
++		case CSH_LOOKUP("DTLS-PQC"):
++		case CSH_LOOKUP("dtls-pqc"):
++			switch (__csh_lookup_n(1, &s)) {
++				case CSH_LOOKUP_N(1, "prefer"):
++					out->dtls_pqc = DTLS_PQC_PREFER;
++					break;
++				case CSH_LOOKUP_N(1, "off"):
++					out->dtls_pqc = DTLS_PQC_OFF;
++					break;
++				case CSH_LOOKUP_N(1, "require"):
++					out->dtls_pqc = DTLS_PQC_REQUIRE;
++					break;
++				default:
++					ilog(LOG_WARN, "Unknown 'DTLS-PQC' flag encountered: '" STR_FORMAT "'",
++							STR_FMT(&s));
++			}
++			break;
+ 		case CSH_LOOKUP("DTMF-delay"):
+ 		case CSH_LOOKUP("DTMF delay"):
+ 		case CSH_LOOKUP("dtmf-delay"):
+diff --git a/daemon/dtls.c b/daemon/dtls.c
+index 9c21c65..97d5dc9 100644
+--- a/daemon/dtls.c
++++ b/daemon/dtls.c
+@@ -716,6 +716,27 @@ static void dtls_connection_reset(struct dtls_connection *c) {
+ }
+ 
+ 
++static bool dtls_set_pqc(SSL *ssl, enum dtls_pqc pqc) {
++	switch (pqc) {
++		case DTLS_PQC_PREFER:
++			return true;
++		case DTLS_PQC_OFF:
++			return SSL_set1_groups_list(ssl, "X25519:P-256:X448:P-384:P-521") == 1;
++		case DTLS_PQC_REQUIRE:
++#if defined(DTLS1_3_VERSION) && OPENSSL_VERSION_NUMBER >= 0x30500000L
++			// the groups alone are not enough: DTLS 1.2 can do without (RSA key exchange)
++			return SSL_set_min_proto_version(ssl, DTLS1_3_VERSION) == 1
++				&& SSL_set1_groups_list(ssl,
++						"X25519MLKEM768:SecP256r1MLKEM768:SecP384r1MLKEM1024") == 1;
++#else
++			ilogs(crypto, LOG_ERR, "DTLS-PQC=require needs OpenSSL with DTLS 1.3 and ML-KEM");
++			return false;
++#endif
++	}
++	return false;
++}
++
++
+ bool dtls_connection_init(struct dtls_connection *d, struct packet_stream *ps, bool active,
+ 		struct dtls_cert *cert)
+ {
+@@ -764,6 +785,8 @@ bool dtls_connection_init(struct dtls_connection *d, struct packet_stream *ps, b
+ 	d->ssl = SSL_new(d->ssl_ctx);
+ 	if (!d->ssl)
+ 		goto error;
++	if (!dtls_set_pqc(d->ssl, ps->media->dtls_pqc))
++		goto error;
+ 
+ 	d->r_bio = BIO_new(BIO_s_mem());
+ 	d->w_bio = BIO_new(BIO_s_mem());
+@@ -884,7 +907,12 @@ found:
+ 	i += cs->master_salt_len;
+ 	memcpy(server.master_salt, &keys[i], cs->master_salt_len);
+ 
+-	ilogs(crypto, LOG_INFO, "DTLS-SRTP successfully negotiated using %s", cs->name);
++	const char *group = NULL;
++#if OPENSSL_VERSION_NUMBER >= 0x30200000L
++	group = SSL_get0_group_name(d->ssl);
++#endif
++	ilogs(crypto, LOG_INFO, "DTLS-SRTP successfully negotiated using %s (%s, key exchange %s)", cs->name,
++			SSL_get_version(d->ssl), group ? group : "unknown");
+ 
+ 	if (d->active) {
+ 		/* we're the client */
+diff --git a/docs/ng_control_protocol.md b/docs/ng_control_protocol.md
+index 91f6070..8affe56 100644
+--- a/docs/ng_control_protocol.md
++++ b/docs/ng_control_protocol.md
+@@ -343,6 +343,25 @@ Optionally included keys are:
+ 	from the certificate. The default is SHA-256, or the same hashing function as was used by the
+ 	peer. Available are `SHA-1`, `SHA-224`, `SHA-256`, `SHA-384`, and `SHA-512`.
+ 
++* `DTLS-PQC`
++
++	Contains a string and controls the post-quantum (hybrid ML-KEM) key exchange of DTLS-SRTP: with
++	both sides in an offer, with the sender of the SDP in an answer. It is used when a DTLS connection
++	is created and should be given in both offer and answer. Possible values are:
++
++	- `prefer`
++
++		The default: use the groups enabled by default in OpenSSL. With OpenSSL 4.1 or later a hybrid
++		group is negotiated if the peer supports it, otherwise a classical one.
++
++	- `off`
++
++		Only offer and accept classical groups.
++
++	- `require`
++
++		Only offer and accept hybrid groups, and DTLS 1.3 or later. The handshake fails with other peers.
++
+ * `DTMF-security`
+ 
+ 	Used in the `block DTMF` message to select the DTMF blocking mode. The
+diff --git a/include/call.h b/include/call.h
+index 5f675d7..802f52f 100644
+--- a/include/call.h
++++ b/include/call.h
+@@ -552,6 +552,7 @@ struct call_media {
+ 	sdes_q			sdes_in, sdes_out;
+ 	struct dtls_fingerprint fingerprint;			/* as received */
+ 	const struct dtls_hash_func *fp_hash_func;		/* outgoing */
++	enum dtls_pqc		dtls_pqc;
+ 	str			tls_id;
+ 	candidate_q		ice_candidates; 		/* slice-alloc'd, as received */
+ 	unsigned int		media_rec_slot;
+diff --git a/include/call_flags.h b/include/call_flags.h
+index afbeae7..4879ea9 100644
+--- a/include/call_flags.h
++++ b/include/call_flags.h
+@@ -96,6 +96,7 @@ struct sdp_ng_flags {
+ 	int ptime,
+ 	    rev_ptime;
+ 	str dtls_fingerprint;
++	enum dtls_pqc dtls_pqc;
+ 
+ 	/* keep session level attributes for internal proper parsing */
+ 	sdp_origin session_sdp_orig;
+diff --git a/include/dtls.h b/include/dtls.h
+index 285ce56..a0e9f51 100644
+--- a/include/dtls.h
++++ b/include/dtls.h
+@@ -38,6 +38,13 @@ struct dtls_cert {
+ 	int64_t expires_us;
+ };
+ 
++// post-quantum (hybrid ML-KEM) key exchange
++enum dtls_pqc {
++	DTLS_PQC_PREFER = 0,	// OpenSSL defaults: used if the peer supports it
++	DTLS_PQC_OFF,		// classical groups only
++	DTLS_PQC_REQUIRE,	// hybrid groups only, implies DTLS 1.3
++};
++
+ struct dtls_connection {
+ 	SSL_CTX *ssl_ctx;
+ 	SSL *ssl;

@@ -33,3 +33,4 @@ Other versions: `docker build --build-arg RTPENGINE_VERSION=mr26.3.1.8 .`
 
 `patches/` holds fixes applied on top of the rtpengine source; the build fails if one no longer applies:
 * `01-dtls-export-exact-srtp-key-length.patch`: request exactly the DTLS-SRTP keying material the negotiated profile needs (RFC 5764 section 4.2). With DTLS 1.3 the requested length changes the derived keys.
+* `02-dtls-pqc.patch`: ng flag `DTLS-PQC=off|prefer|require` for the post-quantum (hybrid ML-KEM) key exchange of DTLS-SRTP, set by kamailio from the setting `dtls_pqc`. `require` also needs DTLS 1.3. The log line of a finished handshake shows DTLS version and key exchange group.
