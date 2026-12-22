@@ -31,7 +31,10 @@ RUN git -C /tmp clone --depth 1 --branch $FFMPEG_VERSION https://github.com/FFmp
         --disable-avdevice --enable-libopus && \
     make -j$(nproc) && make install
 
+# patches/: fixes on top of RTPENGINE_VERSION, drop them once upstream includes them
+COPY patches/ /tmp/patches/
 RUN git -C /tmp clone --depth 1 --branch $RTPENGINE_VERSION https://github.com/sipwise/rtpengine && \
+    for p in /tmp/patches/*.patch; do patch -d /tmp/rtpengine -p1 --forward < "$p" || exit 1; done && \
     # userspace forwarding only (--table=-1): no nftables/iptables
     RTPENGINE_VERSION=$RTPENGINE_VERSION without_nftables=yes make -C /tmp/rtpengine/daemon -j$(nproc) rtpengine && \
     install -Dm755 /tmp/rtpengine/daemon/rtpengine /usr/bin/rtpengine && \
